@@ -14,31 +14,41 @@ import { useRef } from "react";
 // Gemini Chatbot Component with floating button
 const GeminiChat = ({ note }) => {
   const [open, setOpen] = useState(false);
-  const systemMsg = { role: "system", content: `You are an AI assistant helping with the following note: ${note.title}. Summary: ${note.summary}` };
-  const [messages, setMessages] = useState([systemMsg]);
+  // Keep chat history for UI, but when calling the backend we will only send the system + current user message
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const chatEndRef = useRef(null);
 
   const sendMessage = async () => {
     if (!input.trim()) return;
-    // Always send system message as first message
+    // Build a strict system message that instructs the model to only use the provided note content
+    const summaryText = note?.summary || "";
+    const keyPointsText = (note?.key_points && Array.isArray(note.key_points)) ? note.key_points.join("\n") : "";
+    const systemContent = `You are an assistant that MUST only use the content provided below from the note. Do NOT use or invent external facts. If the user asks for information not present in the provided note content, reply exactly: "I only have access to the note's content."\n\nNote Title: ${note?.title || ""}\n\nSummary:\n${summaryText}\n\nKey Points:\n${keyPointsText}`;
+
+    const systemMsg = { role: "system", content: systemContent };
     const userMsg = { role: "user", content: input };
-    const newMessages = [systemMsg, ...messages.filter(m => m.role !== "system"), userMsg];
-    setMessages(newMessages);
+
+    // Update UI history (keep previous messages for display)
+    const newMessagesForUI = [...messages, userMsg];
+    setMessages(newMessagesForUI);
     setInput("");
     setLoading(true);
     try {
-      const res = await fetch("http://localhost:3001/api/gemini-chat", {
+      // Only send system + user message to the backend to enforce restriction
+      const payloadMessages = [systemMsg, userMsg];
+      const res = await fetch("/api/gemini-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: newMessages, noteId: note.id }),
+        body: JSON.stringify({ messages: payloadMessages, noteId: note.id }),
       });
       if (!res.ok) throw new Error("Chat failed");
       const data = await res.json();
-      setMessages([...newMessages, { role: "assistant", content: data.reply }]);
+      // Append assistant reply to UI history
+      setMessages(prev => [...prev, { role: "assistant", content: data.reply }]);
     } catch (err) {
-      setMessages([...newMessages, { role: "assistant", content: "Sorry, I couldn't process your request." }]);
+      setMessages(prev => [...prev, { role: "assistant", content: "Sorry, I couldn't process your request." }]);
       toast.error("Gemini chatbot is unavailable or request failed.");
     } finally {
       setLoading(false);
